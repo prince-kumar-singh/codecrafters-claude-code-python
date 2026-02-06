@@ -8,6 +8,33 @@ from openai import OpenAI
 API_KEY = os.getenv("OPENROUTER_API_KEY")
 BASE_URL = os.getenv("OPENROUTER_BASE_URL", default="https://openrouter.ai/api/v1")
 
+def execute_tool(tool_call):
+    """Executes a single tool call and returns the result as a tool message."""
+    function_name = tool_call.function.name
+    arguments = json.loads(tool_call.function.arguments)
+
+    if function_name == "Read":
+        file_path = arguments["file_path"]
+        try:
+            with open(file_path, "r") as f:
+                file_contents = f.read()
+        except Exception as e:
+            file_contents = f"Error reading file {file_path}: {str(e)}"
+
+        # Return a message in the format expected by the loop
+        return {
+            "role": "tool",
+            "tool_call_id": tool_call.id,
+            "content": file_contents,
+        }
+    else:
+        # Unknown tool
+        return {
+            "role": "tool",
+            "tool_call_id": tool_call.id,
+            "content": f"Tool {function_name} not implemented",
+        }
+
 
 def main():
     # Parse command-line arguments
