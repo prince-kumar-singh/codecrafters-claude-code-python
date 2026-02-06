@@ -10,6 +10,7 @@ BASE_URL = os.getenv("OPENROUTER_BASE_URL", default="https://openrouter.ai/api/v
 
 
 def main():
+    # Parse command-line arguments
     p = argparse.ArgumentParser()
     p.add_argument("-p", required=True)
     args = p.parse_args()
@@ -19,6 +20,7 @@ def main():
 
     client = OpenAI(api_key=API_KEY, base_url=BASE_URL)
 
+    # Send prompt to the model
     chat = client.chat.completions.create(
         model="anthropic/claude-haiku-4.5",
         messages=[{"role": "user", "content": args.p}],
@@ -44,31 +46,32 @@ def main():
     )
 
     if not chat.choices or len(chat.choices) == 0:
-        raise RuntimeError("no choices in response")
+        raise RuntimeError("No choices in response")
 
-    # You can use print statements as follows for debugging, they'll be visible when running tests.
+    # Get the first choice
+    message = chat.choices[0].message
+
+    # Debug logs
     print("Logs from your program will appear here!", file=sys.stderr)
 
-    # TODO: Uncomment the following line to pass the first stage
-    print(chat.choices[0].message.content)
-    # Check if there are tool calls
-    if message.tool_calls and len(message.tool_calls) > 0:
-        # Extract the first tool call
+    # Check if there are any tool calls
+    if hasattr(message, "tool_calls") and message.tool_calls and len(message.tool_calls) > 0:
+        # Take the first tool call
         tool_call = message.tool_calls[0]
 
-        # Parse the function name and arguments
         function_name = tool_call.function.name
         arguments_json = tool_call.function.arguments
         arguments = json.loads(arguments_json)
 
-        # Execute the Read tool
+        # Execute Read tool
         if function_name == "Read":
             file_path = arguments["file_path"]
             with open(file_path, "r") as f:
                 file_contents = f.read()
+            # Output file contents to stdout
             print(file_contents, end="")
     else:
-        # Regular content response
+        # If no tool call, print regular content
         print(message.content)
 
 
