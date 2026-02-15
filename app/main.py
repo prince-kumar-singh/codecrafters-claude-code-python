@@ -11,9 +11,9 @@ BASE_URL = os.getenv("OPENROUTER_BASE_URL", default="https://openrouter.ai/api/v
 
 def main():
     # Parse command-line arguments
-    p = argparse.ArgumentParser()
-    p.add_argument("-p", required=True)
-    args = p.parse_args()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("-p", required=True)
+    args = parser.parse_args()
 
     if not API_KEY:
         raise RuntimeError("OPENROUTER_API_KEY is not set")
@@ -21,46 +21,90 @@ def main():
     client = OpenAI(api_key=API_KEY, base_url=BASE_URL)
 
     # Initialize conversation
-    messages = [{"role": "user", "content": args.p}]
+    messages = [
+        {"role": "user", "content": args.p}
+    ]
+
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "Read",
+                "description": "Read and return content of a file",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "file_path": {
+                            "type": "string",
+                            "description": "The path to the file to read",
+                        }
+                    },
+                    "required": ["file_path"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "Write",
+                "description": "Write content to a file",
+                "parameters": {
+                    "type": "object",
+                    "required": ["file_path", "content"],
+                    "properties": {
+                        "file_path": {
+                            "type": "string",
+                            "description": "The path of the file to write to"
+                        },
+                        "content": {
+                            "type": "string",
+                            "description": "The content to write to the file"
+                        }
+                    }
+                }
+            }
+        }
+    ]
 
     # Debug logs
     print("Logs from your program will appear here!", file=sys.stderr)
 
     while True:
-        # Send request to model
+        # Call model
         chat = client.chat.completions.create(
             model="anthropic/claude-haiku-4.5",
             messages=messages,
-            tools=[
-                {
-                    "type": "function",
-                    "function": {
-                        "name": "Read",
-                        "description": "Read and return content of a file",
-                        "parameters": {
-                            "type": "object",
-                            "properties": {
-                                "file_path": {
-                                    "type": "string",
-                                    "description": "The path to the file to read",
-                                }
-                            },
-                            "required": ["file_path"],
-                        },
-                    },
-                }
-            ],
+            tools=tools,
         )
 
-        if not chat.choices or len(chat.choices) == 0:
+        if not chat.choices:
             raise RuntimeError("No choices in response")
 
         message = chat.choices[0].message
 
-        # Append assistant message
-        messages.append(message)
+        # Convert message to dict (important for compatibility)
+        message_dict = {
+            "role": message.role,
+            "content": message.content,
+        }
 
-        # Check for tool calls
+        if hasattr(message, "tool_calls") and message.tool_calls:
+            message_dict["tool_calls"] = [
+                {
+                    "id": tc.id,
+                    "type": "function",
+                    "function": {
+                        "name": tc.function.name,
+                        "arguments": tc.function.arguments,
+                    },
+                }
+                for tc in message.tool_calls
+            ]
+
+        # Append assistant message
+        messages.append(message_dict)
+
+        # If tool calls exist → execute them
         if hasattr(message, "tool_calls") and message.tool_calls:
             for tool_call in message.tool_calls:
                 function_name = tool_call.function.name
@@ -74,14 +118,31 @@ def main():
                     except Exception as e:
                         result = f"Error reading file: {str(e)}"
 
-                    # Append tool result
-                    messages.append(
-                        {
-                            "role": "tool",
-                            "tool_call_id": tool_call.id,
-                            "content": result,
-                        }
-                    )
+                elif function_name == "Write":
+                    file_path = arguments["file_path"]
+                    content = arguments["content"]
+
+                    try:
+                        # Ensure directory exists
+                        os.makedirs(os.path.dirname(file_path), exist_ok=True)
+
+                        with open(file_path, "w") as f:
+                            f.write(content)
+
+                        result = "File written successfully"
+                    except Exception as e:
+                        result = f"Error writing file: {str(e)}"
+
+                else:
+                    result = f"Unknown tool: {function_name}"
+
+                # Append tool response
+                messages.append({
+                    "role": "tool",
+                    "tool_call_id": tool_call.id,
+                    "content": result,
+                })
+
         else:
             # No tool calls → final answer
             if message.content:
