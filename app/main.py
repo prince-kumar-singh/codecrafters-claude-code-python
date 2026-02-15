@@ -2,6 +2,7 @@ import argparse
 import json
 import os
 import sys
+import subprocess
 
 from openai import OpenAI
 
@@ -10,7 +11,6 @@ BASE_URL = os.getenv("OPENROUTER_BASE_URL", default="https://openrouter.ai/api/v
 
 
 def main():
-    # Parse command-line arguments
     parser = argparse.ArgumentParser()
     parser.add_argument("-p", required=True)
     args = parser.parse_args()
@@ -20,10 +20,7 @@ def main():
 
     client = OpenAI(api_key=API_KEY, base_url=BASE_URL)
 
-    # Initialize conversation
-    messages = [
-        {"role": "user", "content": args.p}
-    ]
+    messages = [{"role": "user", "content": args.p}]
 
     tools = [
         {
@@ -34,10 +31,7 @@ def main():
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "file_path": {
-                            "type": "string",
-                            "description": "The path to the file to read",
-                        }
+                        "file_path": {"type": "string"},
                     },
                     "required": ["file_path"],
                 },
@@ -52,25 +46,31 @@ def main():
                     "type": "object",
                     "required": ["file_path", "content"],
                     "properties": {
-                        "file_path": {
-                            "type": "string",
-                            "description": "The path of the file to write to"
-                        },
-                        "content": {
-                            "type": "string",
-                            "description": "The content to write to the file"
-                        }
-                    }
-                }
-            }
-        }
+                        "file_path": {"type": "string"},
+                        "content": {"type": "string"},
+                    },
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "Bash",
+                "description": "Execute a shell command",
+                "parameters": {
+                    "type": "object",
+                    "required": ["command"],
+                    "properties": {
+                        "command": {"type": "string"},
+                    },
+                },
+            },
+        },
     ]
 
-    # Debug logs
     print("Logs from your program will appear here!", file=sys.stderr)
 
     while True:
-        # Call model
         chat = client.chat.completions.create(
             model="anthropic/claude-haiku-4.5",
             messages=messages,
@@ -82,7 +82,7 @@ def main():
 
         message = chat.choices[0].message
 
-        # Convert message to dict (important for compatibility)
+        # Convert message to dict
         message_dict = {
             "role": message.role,
             "content": message.content,
@@ -101,15 +101,15 @@ def main():
                 for tc in message.tool_calls
             ]
 
-        # Append assistant message
         messages.append(message_dict)
 
-        # If tool calls exist → execute them
+        # Handle tool calls
         if hasattr(message, "tool_calls") and message.tool_calls:
             for tool_call in message.tool_calls:
                 function_name = tool_call.function.name
                 arguments = json.loads(tool_call.function.arguments)
 
+                # READ
                 if function_name == "Read":
                     file_path = arguments["file_path"]
                     try:
@@ -118,13 +118,15 @@ def main():
                     except Exception as e:
                         result = f"Error reading file: {str(e)}"
 
+                # WRITE
                 elif function_name == "Write":
                     file_path = arguments["file_path"]
                     content = arguments["content"]
 
                     try:
-                        # Ensure directory exists
-                        os.makedirs(os.path.dirname(file_path), exist_ok=True)
+                        dir_name = os.path.dirname(file_path)
+                        if dir_name:
+                            os.makedirs(dir_name, exist_ok=True)
 
                         with open(file_path, "w") as f:
                             f.write(content)
@@ -133,10 +135,30 @@ def main():
                     except Exception as e:
                         result = f"Error writing file: {str(e)}"
 
+                # BASH
+                elif function_name == "Bash":
+                    command = arguments["command"]
+
+                    try:
+                        process = subprocess.run(
+                            command,
+                            shell=True,
+                            capture_output=True,
+                            text=True,
+                        )
+
+                        stdout = process.stdout
+                        stderr = process.stderr
+
+                        result = stdout + stderr
+
+                    except Exception as e:
+                        result = f"Error executing command: {str(e)}"
+
                 else:
                     result = f"Unknown tool: {function_name}"
 
-                # Append tool response
+                # Append tool result
                 messages.append({
                     "role": "tool",
                     "tool_call_id": tool_call.id,
@@ -144,7 +166,6 @@ def main():
                 })
 
         else:
-            # No tool calls → final answer
             if message.content:
                 print(message.content)
             break
